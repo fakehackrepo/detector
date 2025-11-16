@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>Detector Inteligente YOLO</title>
+
+<style>
+  body {
+    margin: 0;
+    background: #0b0b0b;
+    color: white;
+    font-family: Arial;
+    overflow-x: hidden;
+    text-align: center;
+    padding-bottom: 50px;
+  }
+
+  h1 {
+    margin-top: 20px;
+    color: #00ffa6;
+  }
+
+  #container {
+    position: relative;
+    width: 95%;
+    max-width: 650px;
+    margin: auto;
+    margin-top: 20px;
+    border-radius: 10px;
+    overflow: hidden;
+    box-shadow: 0 0 20px #00ffa666;
+  }
+
+  video, canvas {
+    width: 100%;
+    border-radius: 10px;
+  }
+
+  button {
+    margin: 10px;
+    padding: 12px 20px;
+    font-size: 16px;
+    border-radius: 10px;
+    border: none;
+    background: #00ffa6;
+    color: black;
+    font-weight: bold;
+    cursor: pointer;
+  }
+
+  #zona {
+    margin-top: 20px;
+    border: 2px dashed #ff0000;
+    width: 90%;
+    max-width: 650px;
+    height: 120px;
+    margin-left: auto;
+    margin-right: auto;
+    background: #33000044;
+    border-radius: 10px;
+    color: #ff6666;
+    padding-top: 10px;
+  }
+
+  #dashboard {
+    margin-top: 20px;
+    background: #111;
+    padding: 15px;
+    border-radius: 10px;
+    width: 90%;
+    max-width: 650px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  #capturas img {
+    width: 120px;
+    margin: 5px;
+    border-radius: 6px;
+    border: 2px solid #00ffa6;
+  }
+</style>
+</head>
+<body>
+
+<h1>Detector Inteligente YOLO</h1>
+<button id="btnCam">Cambiar cámara</button>
+
+<div id="container">
+  <video id="video" autoplay playsinline></video>
+  <canvas id="canvas"></canvas>
+</div>
+
+<h3>Zona Prohibida (alerta si algo entra)</h3>
+<div id="zona">Zona de alerta (entra algo y suena)</div>
+
+<div id="dashboard">
+  <h3>Dashboard</h3>
+  <p><b>Última detección:</b> <span id="ult">Ninguna</span></p>
+  <p><b>Personas:</b> <span id="contPerson">0</span></p>
+  <p><b>Autos:</b> <span id="contAuto">0</span></p>
+  <p><b>Perros:</b> <span id="contDog">0</span></p>
+  <p><b>Total objetos:</b> <span id="contTotal">0</span></p>
+</div>
+
+<h3>Fotos guardadas automáticamente</h3>
+<div id="capturas"></div>
+
+<audio id="alarma" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg"></audio>
+
+<!-- YOLO + TensorFlow -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+<script src="https://cdn.jsdelivr.net/npm/yolo-web"></script>
+
+<script>
+let model;
+let video = document.getElementById("video");
+let canvas = document.getElementById("canvas");
+let ctx = canvas.getContext("2d");
+let useFrontCam = false;
+
+// Contadores
+let contPerson = 0;
+let contAuto = 0;
+let contDog = 0;
+let contTotal = 0;
+
+// Alarma
+const alarma = document.getElementById("alarma");
+
+// Cargar YOLO
+async function loadModel() {
+  model = await yoloWeb.YOLO.load("yolo_nano");
+  console.log("YOLO cargado ✔");
+}
+
+// Iniciar cámara
+async function startCamera() {
+  const cam = useFrontCam ? "user" : "environment";
+
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: cam }
+  });
+
+  video.srcObject = stream;
+
+  return new Promise(res => {
+    video.onloadedmetadata = () => {
+      video.play();
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      res();
+    };
+  });
+}
+
+// Guardar foto
+function saveCapture() {
+  const img = document.createElement("img");
+  img.src = canvas.toDataURL("image/png");
+  document.getElementById("capturas").appendChild(img);
+}
+
+// Revisar si una detección entra a zona prohibida
+function checkZona(p) {
+  const zonaDiv = document.getElementById("zona");
+  const zonaRect = zonaDiv.getBoundingClientRect();
+
+  const scaleX = zonaRect.width / canvas.width;
+  const scaleY = zonaRect.height / canvas.height;
+
+  // posición del bbox
+  let x = p.bbox.x * scaleX;
+  let y = p.bbox.y * scaleY;
+
+  if (y < zonaRect.height && y > 0) {
+    alarma.play();
+    zonaDiv.style.background = "#ff000044";
+    setTimeout(() => zonaDiv.style.background = "#33000044", 300);
+  }
+}
+
+// Loop de detección
+async function detectLoop() {
+  const preds = await model.detect(video);
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  preds.forEach(p => {
+    const { x, y, width, height } = p.bbox;
+
+    // Dibujar cajas
+    ctx.strokeStyle = "#00ffa6";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, width, height);
+
+    ctx.fillStyle = "#00ffa6";
+    ctx.font = "18px Arial";
+    ctx.fillText(`${p.class} (${Math.round(p.score * 100)}%)`, x, y > 20 ? y - 5 : 20);
+
+    // Última detección
+    document.getElementById("ult").innerText = p.class;
+
+    // Contadores
+    contTotal++;
+    if (p.class === "person") contPerson++;
+    if (p.class === "car") contAuto++;
+    if (p.class === "dog") contDog++;
+
+    document.getElementById("contPerson").innerText = contPerson;
+    document.getElementById("contAuto").innerText = contAuto;
+    document.getElementById("contDog").innerText = contDog;
+    document.getElementById("contTotal").innerText = contTotal;
+
+    // Guardar foto automáticamente solo de cosas importantes
+    if (["person", "car", "dog"].includes(p.class)) saveCapture();
+
+    // Zona prohibida
+    checkZona(p);
+  });
+
+  requestAnimationFrame(detectLoop);
+}
+
+// Cambiar cámara
+document.getElementById("btnCam").onclick = async () => {
+  useFrontCam = !useFrontCam;
+  await startCamera();
+};
+
+// Inicializar
+(async () => {
+  await loadModel();
+  await startCamera();
+  detectLoop();
+})();
+</script>
+
+</body>
+</html>
